@@ -98,7 +98,7 @@ class AWGYamlTests(unittest.TestCase):
                 with redirect_stdout(StringIO()) as capture:
                     pm.get_profile("awg", "Moto", "yaml", "ipv4")
             out = capture.getvalue()
-            self.assertIn("--- YAML IPV4: Moto ---", out)
+            self.assertIn("--- YAML IPv4: Moto ---", out)
             self.assertIn("    header-protection-key:", out)
             self.assertIn("--- END YAML ---", out)
 
