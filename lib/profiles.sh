@@ -26,14 +26,15 @@ PY
 
 profile_format() {
   local type="$1" action="$2"
+  ui_header "PROFILE OUTPUT / ${type^^}"
   if [[ "$action" == get ]]; then
     say "What would you like to view?"
     say "1) Connection settings (readable)"
     local connection_label
     if [[ "$type" == xray ]]; then connection_label="VLESS connection link"; else connection_label="Full AmneziaWG configuration"; fi
     say "2) $connection_label"
-    say "3) QR code"
     if [[ "$type" == xray ]]; then
+      say "3) QR code"
       say "4) YAML (Clash/Mihomo proxy)"
       say "0) Exit"
       ask_default_choice "Choose output" 1 "1:Connection settings (readable)" "2:$connection_label" "3:QR code" "4:YAML (Clash/Mihomo proxy)" "0:Exit" || return 1
@@ -42,10 +43,12 @@ profile_format() {
         *) warn "Unknown format."; return 1;;
       esac
     else
+      say "3) AmneziaWG QR code"
+      say "4) AmneziaVPN connection link (vpn://)"
       say "0) Exit"
-      ask_default_choice "Choose output" 1 "1:Connection settings (readable)" "2:$connection_label" "3:QR code" "0:Exit" || return 1
+      ask_default_choice "Choose output" 1 "1:Connection settings (readable)" "2:$connection_label" "3:AmneziaWG QR code" "4:AmneziaVPN connection link (vpn://)" "0:Exit" || return 1
       case "$REPLY" in
-        0) return 1;; 1) FORMAT=details;; 2) FORMAT=text;; 3) FORMAT=qr;;
+        0) return 1;; 1) FORMAT=details;; 2) FORMAT=text;; 3) FORMAT=qr;; 4) FORMAT=vpnuri;;
         *) warn "Unknown format."; return 1;;
       esac
     fi
@@ -66,11 +69,12 @@ profile_format() {
     else
       output_label="Configuration text"
       say "1) $output_label"
-      say "2) QR code"
+      say "2) AmneziaWG QR code"
+      say "3) AmneziaVPN connection link (vpn://)"
       say "0) Exit"
-      ask_default_choice "Choose output format" 1 "1:$output_label" "2:QR code" "0:Exit" || return 1
+      ask_default_choice "Choose output format" 1 "1:$output_label" "2:AmneziaWG QR code" "3:AmneziaVPN connection link (vpn://)" "0:Exit" || return 1
       case "$REPLY" in
-        0) return 1;; 1) FORMAT=text;; 2) FORMAT=qr;;
+        0) return 1;; 1) FORMAT=text;; 2) FORMAT=qr;; 3) FORMAT=vpnuri;;
         *) warn "Unknown format."; return 1;;
       esac
     fi
@@ -79,6 +83,7 @@ profile_format() {
 
 profile_family() {
   local type="$1" choice
+  ui_header "CONNECTION ADDRESS / ${type^^}"
   say "Connection address:"
   say "1) IPv4"
   say "2) IPv6"
@@ -129,6 +134,7 @@ choose_saved_profile() {
     warn "There are no existing profiles."
     return 1
   fi
+  ui_header "SAVED PROFILES"
   say "Choose a saved profile:"
   for name in "${profiles[@]}"; do
     ((index++))
@@ -149,6 +155,7 @@ choose_saved_profile() {
 
 profile_menu() {
   local type action name existing
+  ui_header "MANAGE CLIENT PROFILES"
   say "1) VLESS / Xray"
   say "2) AmneziaWG"
   say "0) Exit"
@@ -167,6 +174,7 @@ profile_menu() {
 
   while :; do
   existing="$(list_profiles "$type")" || { warn "Cannot enumerate existing profiles."; return 1; }
+  ui_header "CLIENT PROFILES / ${type^^}"
   if [[ -n "$existing" ]]; then
     say ""
     say "Existing $type profiles:"

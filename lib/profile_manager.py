@@ -492,6 +492,28 @@ def save_client_qr_png(kind, name, value, family="ipv4", separate=False):
     return path
 
 
+def save_awg_vpn_uri(name, family, config):
+    """Persist a client vpn:// key with mode 0600; never change client credentials."""
+    from awg_vpn_uri import make_vpn_uri
+
+    description = name if family == "ipv4" else name + "-IPv6"
+    uri = make_vpn_uri(config, description)
+    AWG_FILES.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(AWG_FILES, 0o700)
+    suffix = ".vpnuri" if family == "ipv4" else ".ipv6.vpnuri"
+    path = AWG_FILES / (name + suffix)
+    fd, temporary = tempfile.mkstemp(prefix=".vpnuri-", dir=AWG_FILES)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write(uri + "\n")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return uri, path
+
+
 def get_profile(kind, name, output, family="ipv4"):
     """Render one or both transports while keeping one set of client keys."""
     families = ("ipv4", "ipv6") if family == "both" else (family,)
@@ -508,6 +530,14 @@ def get_profile(kind, name, output, family="ipv4"):
             label = "AWG configuration"
         if family != "ipv4":
             print(f"\n========== {name} / {selected_family.upper()} ==========")
+        if output == "vpnuri":
+            if kind != "awg":
+                raise ValueError("vpn:// is supported only for AmneziaWG")
+            uri, path = save_awg_vpn_uri(name, selected_family, value)
+            print(f"AmneziaVPN connection link for {name}:")
+            print(uri)
+            print(f"Saved at: {path}")
+            print("Keep this link private: it contains the client key.")
         if output in ("yaml", "all") and kind == "xray":
             print(f"--- YAML PROXY: {name} ---")
             print(xray_yaml(conf, name, selected_family), end="")
@@ -547,7 +577,7 @@ def main():
     parser.add_argument("action", choices=("add", "get"))
     parser.add_argument("name")
     parser.add_argument("--family", choices=("ipv4", "ipv6", "both"), default="ipv4")
-    parser.add_argument("--format", choices=("none", "details", "text", "qr", "both", "yaml", "all"), default="both")
+    parser.add_argument("--format", choices=("none", "details", "text", "qr", "both", "yaml", "all", "vpnuri"), default="both")
     args = parser.parse_args()
     if os.geteuid() != 0:
         raise RuntimeError("Run as root.")

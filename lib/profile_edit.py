@@ -40,7 +40,7 @@ def write_atomic(path, content):
 
 def profile_files(kind, name):
     base = pm.XRAY_FILES if kind == "xray" else pm.AWG_FILES
-    suffixes = (".uuid", ".png", ".ipv4.png", ".ipv6.png") if kind == "xray" else (".conf", ".private", ".public", ".png", ".ipv4.png", ".ipv6.png")
+    suffixes = (".uuid", ".png", ".ipv4.png", ".ipv6.png") if kind == "xray" else (".conf", ".private", ".public", ".png", ".ipv4.png", ".ipv6.png", ".vpnuri", ".ipv6.vpnuri")
     return [base / (name + suffix) for suffix in suffixes]
 
 
