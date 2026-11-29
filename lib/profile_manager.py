@@ -643,7 +643,8 @@ def render_profile_section(title, name, family, payload):
     Keep terminal QR quiet-zone whitespace intact; only add framing outside it.
     """
     print()
-    print(f"--- {title} {family.upper()}: {name} ---")
+    family_label = {"ipv4": "IPv4", "ipv6": "IPv6"}[family]
+    print(f"--- {title} {family_label}: {name} ---")
     print()
     sys.stdout.write(payload)
     if not payload.endswith("\n"):

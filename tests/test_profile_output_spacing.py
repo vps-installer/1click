@@ -43,7 +43,7 @@ QR = "   \n  \x1b[40;37;1m██\x1b[0m  \n   \n"
 
 
 class ProfileOutputSpacingTests(unittest.TestCase):
-    def assert_section(self, text, title, name="Moto", family="IPV4"):
+    def assert_section(self, text, title, name="Moto", family="IPv4"):
         header = f"--- {title} {family}: {name} ---"
         footer = f"--- END {title} ---"
         self.assertIn(f"\n{header}\n\n", text)
@@ -127,7 +127,7 @@ class ProfileOutputSpacingTests(unittest.TestCase):
                     pm.get_profile("awg", "Moto", "all")
             text = capture.getvalue()
             for title in ("YAML", "CONNECTION SETTINGS", "AWG CONFIG", "QR CODE"):
-                self.assertEqual(text.count(f"--- {title} IPV4: Moto ---"), 1)
+                self.assertEqual(text.count(f"--- {title} IPv4: Moto ---"), 1)
                 self.assert_section(text, title)
 
     def test_ipv6_title_uses_selected_address_family(self):
@@ -136,7 +136,7 @@ class ProfileOutputSpacingTests(unittest.TestCase):
             pm.render_profile_section("YAML", "Moto", "ipv6", "- name: Moto\n")
         self.assertEqual(
             capture.getvalue(),
-            "\n--- YAML IPV6: Moto ---\n\n- name: Moto\n\n--- END YAML ---\n\n",
+            "\n--- YAML IPv6: Moto ---\n\n- name: Moto\n\n--- END YAML ---\n\n",
         )
 
     def test_qr_quiet_zone_preserved(self):
