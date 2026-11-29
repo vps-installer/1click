@@ -29,6 +29,8 @@ done
 if [[ "$FAKE_CURL_MODE" == fail && "$out" == */lib/vpn.sh ]]; then exit 22; fi
 if [[ "$FAKE_CURL_MODE" == invalid && "$out" == */lib/vpn.sh ]]; then
   printf 'if (\n' > "$out"
+elif [[ "$out" == */lib/awg_vpn_uri.py ]]; then
+  printf 'def make_vpn_uri(config, description): return "vpn://test"\n' > "$out"
 elif [[ "$out" == *.py ]]; then
   printf 'pass\n' > "$out"
 elif [[ "$out" == */install.sh ]]; then

@@ -45,10 +45,11 @@ profile_format() {
     else
       say "3) AmneziaWG QR code"
       say "4) AmneziaVPN connection link (vpn://)"
+      say "5) YAML (Clash/Mihomo proxy)"
       say "0) Exit"
-      ask_default_choice "Choose output" 1 "1:Connection settings (readable)" "2:$connection_label" "3:AmneziaWG QR code" "4:AmneziaVPN connection link (vpn://)" "0:Exit" || return 1
+      ask_default_choice "Choose output" 1 "1:Connection settings (readable)" "2:$connection_label" "3:AmneziaWG QR code" "4:AmneziaVPN connection link (vpn://)" "5:YAML (Clash/Mihomo proxy)" "0:Exit" || return 1
       case "$REPLY" in
-        0) return 1;; 1) FORMAT=details;; 2) FORMAT=text;; 3) FORMAT=qr;; 4) FORMAT=vpnuri;;
+        0) return 1;; 1) FORMAT=details;; 2) FORMAT=text;; 3) FORMAT=qr;; 4) FORMAT=vpnuri;; 5) FORMAT=yaml;;
         *) warn "Unknown format."; return 1;;
       esac
     fi
@@ -71,10 +72,11 @@ profile_format() {
       say "1) $output_label"
       say "2) AmneziaWG QR code"
       say "3) AmneziaVPN connection link (vpn://)"
+      say "4) YAML (Clash/Mihomo proxy)"
       say "0) Exit"
-      ask_default_choice "Choose output format" 1 "1:$output_label" "2:AmneziaWG QR code" "3:AmneziaVPN connection link (vpn://)" "0:Exit" || return 1
+      ask_default_choice "Choose output format" 1 "1:$output_label" "2:AmneziaWG QR code" "3:AmneziaVPN connection link (vpn://)" "4:YAML (Clash/Mihomo proxy)" "0:Exit" || return 1
       case "$REPLY" in
-        0) return 1;; 1) FORMAT=text;; 2) FORMAT=qr;; 3) FORMAT=vpnuri;;
+        0) return 1;; 1) FORMAT=text;; 2) FORMAT=qr;; 3) FORMAT=vpnuri;; 4) FORMAT=yaml;;
         *) warn "Unknown format."; return 1;;
       esac
     fi

@@ -427,6 +427,129 @@ def xray_yaml(conf, name, family="ipv4"):
     return "\n".join(lines) + "\n"
 
 
+def awg_yaml(config, name, family="ipv4"):
+    """Build a Mihomo WireGuard proxy from the saved AWG client configuration.
+
+    Keep v3 header protection and padding; never replace the local tunnel DNS
+    with a public resolver or manufacture IPv6 client addresses.
+    """
+    sections = {"Interface": {}, "Peer": {}}
+    section = None
+    for raw in config.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line in ("[Interface]", "[Peer]"):
+            section = line[1:-1]
+            continue
+        if section not in sections or "=" not in line:
+            raise RuntimeError("Unexpected AmneziaWG configuration line.")
+        key, value = (part.strip() for part in line.split("=", 1))
+        if not key or not value or key in sections[section]:
+            raise RuntimeError("Invalid or repeated AmneziaWG directive.")
+        sections[section][key] = value
+    interface, peer = sections["Interface"], sections["Peer"]
+    for field in ("PrivateKey", "Address", "DNS"):
+        if not interface.get(field):
+            raise RuntimeError(f"Missing AmneziaWG interface field: {field}")
+    for field in ("Endpoint", "PublicKey", "AllowedIPs"):
+        if not peer.get(field):
+            raise RuntimeError(f"Missing AmneziaWG peer field: {field}")
+    endpoint = peer["Endpoint"]
+    match = re.fullmatch(r"\[([^\]]+)\]:(\d+)|([^:\s]+):(\d+)", endpoint)
+    if not match:
+        raise RuntimeError("Invalid AmneziaWG Endpoint.")
+    server = match.group(1) or match.group(3)
+    port = int(match.group(2) or match.group(4))
+    if not 1 <= port <= 65535:
+        raise RuntimeError("Invalid AmneziaWG endpoint port.")
+    addresses = [a.strip() for a in interface["Address"].split(",") if a.strip()]
+    ipv4 = [str(ipaddress.ip_interface(a).ip) for a in addresses
+            if isinstance(ipaddress.ip_interface(a), ipaddress.IPv4Interface)]
+    ipv6 = [str(ipaddress.ip_interface(a).ip) for a in addresses
+            if isinstance(ipaddress.ip_interface(a), ipaddress.IPv6Interface)]
+    if len(ipv4) != 1 or len(ipv6) > 1:
+        raise RuntimeError("Expected exactly one AWG IPv4 client address.")
+    dns = [d.strip() for d in interface["DNS"].split(",") if d.strip()]
+    if not dns or any(d != "10.88.32.1" for d in dns):
+        raise RuntimeError("Refusing Mihomo output with a non-local AWG DNS.")
+    allowed = [a.strip() for a in peer["AllowedIPs"].split(",") if a.strip()]
+    if not allowed:
+        raise RuntimeError("Missing AWG AllowedIPs.")
+    for net in allowed:
+        ipaddress.ip_network(net, strict=False)
+    quote = lambda v: json.dumps(str(v), ensure_ascii=False)
+    label = name if family == "ipv4" else name + "-IPv6"
+    lines = [
+        f"- name: {quote(label)}",
+        "  type: wireguard",
+        f"  server: {quote(server)}",
+        f"  port: {port}",
+        f"  ip: {quote(ipv4[0])}",
+    ]
+    if ipv6:
+        lines.append(f"  ipv6: {quote(ipv6[0])}")
+    lines += [
+        f"  private-key: {quote(interface['PrivateKey'])}",
+        f"  public-key: {quote(peer['PublicKey'])}",
+        "  allowed-ips: [" + ", ".join(quote(net) for net in allowed) + "]",
+    ]
+    if peer.get("PresharedKey"):
+        lines.append(f"  pre-shared-key: {quote(peer['PresharedKey'])}")
+    if peer.get("PersistentKeepalive"):
+        value = peer["PersistentKeepalive"]
+        if not value.isdecimal():
+            raise RuntimeError("Unsupported AWG persistent keepalive value.")
+        lines.append(f"  persistent-keepalive: {int(value)}")
+    lines.append("  udp: true")
+    if interface.get("MTU"):
+        if not interface["MTU"].isdecimal():
+            raise RuntimeError("Unsupported AWG MTU.")
+        lines.append(f"  mtu: {int(interface['MTU'])}")
+    lines += [
+        "  remote-dns-resolve: true",
+        '  dns: ["10.88.32.1"]',
+    ]
+    fields = {
+        "Jc": "jc", "Jmin": "jmin", "Jmax": "jmax",
+        "S1": "s1", "S2": "s2", "S3": "s3", "S4": "s4",
+        "H1": "h1", "H2": "h2", "H3": "h3", "H4": "h4",
+        "I1": "i1", "I2": "i2", "I3": "i3", "I4": "i4", "I5": "i5",
+        "HeaderProtectionKey": "header-protection-key",
+        "ContentPaddingAddition": "content-padding-addition",
+        "RekeyAfterTime": "rekey-after-time", "RekeyTimeout": "rekey-timeout",
+        "RejectAfterTime": "reject-after-time",
+        "KeepaliveTimeout": "keepalive-timeout",
+        "MaxHandshakeAttempts": "max-handshake-attempts",
+        "RandomTrailers": "random-trailers", "DisableCookies": "disable-cookies",
+    }
+    options = [(key, target, interface[key]) for key, target in fields.items()
+               if key in interface]
+    if options:
+        v3 = any(k in interface for k in (
+            "HeaderProtectionKey", "ContentPaddingAddition", "RekeyAfterTime",
+            "RekeyTimeout", "RejectAfterTime", "KeepaliveTimeout",
+            "MaxHandshakeAttempts", "RandomTrailers", "DisableCookies"))
+        lines.append("  amnezia-wg-option:")
+        lines.append(f"    version: {3 if v3 else 2}")
+        for key, target, value in options:
+            if key in ("HeaderProtectionKey", "ContentPaddingAddition",
+                       "I1", "I2", "I3", "I4", "I5"):
+                encoded = quote(value)
+            elif key in ("RandomTrailers", "DisableCookies"):
+                if value.lower() not in ("true", "false", "on", "off"):
+                    raise RuntimeError(f"Invalid AWG boolean: {key}")
+                encoded = "true" if value.lower() in ("true", "on") else "false"
+            elif re.fullmatch(r"[0-9]+", value):
+                encoded = str(int(value))
+            elif re.fullmatch(r"[0-9]+-[0-9]+", value):
+                encoded = quote(value)
+            else:
+                raise RuntimeError(f"Unsupported AWG option value: {key}")
+            lines.append(f"    {target}: {encoded}")
+    return "\n".join(lines) + "\n"
+
+
 def awg_client_config(name, family="ipv4"):
     """Build an alternate IPv6 endpoint without rewriting the saved .conf."""
     original = (AWG_FILES / (name + ".conf")).read_text()
@@ -535,12 +658,16 @@ def get_profile(kind, name, output, family="ipv4"):
                 raise ValueError("vpn:// is supported only for AmneziaWG")
             uri, path = save_awg_vpn_uri(name, selected_family, value)
             print(f"AmneziaVPN connection link for {name}:")
+            print()
             print(uri)
+            print()
             print(f"Saved at: {path}")
             print("Keep this link private: it contains the client key.")
-        if output in ("yaml", "all") and kind == "xray":
+        if output in ("yaml", "all"):
             print(f"--- YAML PROXY: {name} ---")
-            print(xray_yaml(conf, name, selected_family), end="")
+            proxy_yaml = (xray_yaml(conf, name, selected_family) if kind == "xray"
+                          else awg_yaml(value, name, selected_family))
+            print(proxy_yaml, end="")
             print("--- END YAML ---\n")
         if output in ("details", "all"):
             connection_details(kind, name, selected_family)
