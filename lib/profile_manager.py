@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.parse
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,6 +26,18 @@ XRAY_FILES = Path("/root/xray-secrets")
 AWG_FILES = Path("/root/awg-clients")
 STATE = Path("/etc/vps-installer/settings.json")
 CLIENT_NAME = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
+
+
+def validate_display_name(value):
+    """Validate a temporary Unicode export label, not a server identifier."""
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ValueError("Export label must be nonempty without surrounding whitespace.")
+    normalized = unicodedata.normalize("NFC", value)
+    if len(normalized) > 64 or len(normalized.encode("utf-8")) > 256:
+        raise ValueError("Export label must be at most 64 characters / 256 UTF-8 bytes.")
+    if any(unicodedata.category(char).startswith("C") for char in normalized):
+        raise ValueError("Export label contains control or invisible formatting characters.")
+    return normalized
 
 
 def command(*args, input=None, preserve_whitespace=False):
@@ -172,7 +185,7 @@ def reality_client_key(output):
     raise RuntimeError("Cannot find REALITY client key in xray x25519 output.")
 
 
-def xray_link(conf, name, family="ipv4"):
+def xray_link(conf, name, family="ipv4", display_name=None):
     i = xray_inbound(conf)
     clients = [c for c in i["settings"]["clients"] if c.get("email") == name]
     if len(clients) != 1:
@@ -202,7 +215,8 @@ def xray_link(conf, name, family="ipv4"):
               "fp": "chrome", "pbk": client_key, "sid": rs["shortIds"][0],
               "type": "xhttp", "path": xhttp["path"], "mode": xhttp.get("mode", "stream-one")}
     query = urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
-    label = name if family == "ipv4" else name + "-IPv6"
+    label = name if display_name is None else display_name
+    label = label if family == "ipv4" else label + "-IPv6"
     return f"vless://{clients[0]['id']}@{endpoint}:{i['port']}?{query}#{urllib.parse.quote(label)}"
 
 
@@ -371,7 +385,7 @@ def connection_details(kind, name, family="ipv4"):
         print(f"{key}: {value}")
 
 
-def xray_yaml(conf, name, family="ipv4"):
+def xray_yaml(conf, name, family="ipv4", display_name=None):
     """Render a VLESS/XHTTP/REALITY Mihomo proxy in the requested field order.
 
     Server address and client credentials are read from the current Xray
@@ -402,8 +416,10 @@ def xray_yaml(conf, name, family="ipv4"):
         raise RuntimeError("REALITY SNI, short ID or XHTTP path missing from server configuration.")
     # Quote address, UUID, key, short ID and path exactly as in the template.
     quoted = lambda value: json.dumps(str(value), ensure_ascii=False)
+    label = display_name if display_name is not None else name
+    label = label if family == "ipv4" else label + "-IPv6"
     lines = [
-        f"- name: {name if family == 'ipv4' else name + '-IPv6'}",
+        f"- name: {quoted(label)}" if display_name is not None else f"- name: {label}",
         "  type: vless",
         f"  server: {quoted(server)}",
         f"  port: {int(incoming['port'])}",
@@ -427,7 +443,7 @@ def xray_yaml(conf, name, family="ipv4"):
     return "\n".join(lines) + "\n"
 
 
-def awg_yaml(config, name, family="ipv4"):
+def awg_yaml(config, name, family="ipv4", display_name=None):
     """Build a Mihomo WireGuard proxy from the saved AWG client configuration.
 
     Keep v3 header protection and padding; never replace the local tunnel DNS
@@ -479,7 +495,8 @@ def awg_yaml(config, name, family="ipv4"):
     for net in allowed:
         ipaddress.ip_network(net, strict=False)
     quote = lambda v: json.dumps(str(v), ensure_ascii=False)
-    label = name if family == "ipv4" else name + "-IPv6"
+    label = display_name if display_name is not None else name
+    label = label if family == "ipv4" else label + "-IPv6"
     lines = [
         f"- name: {quote(label)}",
         "  type: wireguard",
@@ -615,11 +632,12 @@ def save_client_qr_png(kind, name, value, family="ipv4", separate=False):
     return path
 
 
-def save_awg_vpn_uri(name, family, config):
+def save_awg_vpn_uri(name, family, config, display_name=None):
     """Persist a client vpn:// key with mode 0600; never change client credentials."""
     from awg_vpn_uri import make_vpn_uri
 
-    description = name if family == "ipv4" else name + "-IPv6"
+    description = display_name if display_name is not None else name
+    description = description if family == "ipv4" else description + "-IPv6"
     uri = make_vpn_uri(config, description)
     AWG_FILES.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(AWG_FILES, 0o700)
@@ -654,28 +672,40 @@ def render_profile_section(title, name, family, payload):
     print()
 
 
-def get_profile(kind, name, output, family="ipv4"):
+def get_profile(kind, name, output, family="ipv4", display_name=None):
     """Render saved client settings without modifying keys or server configuration."""
     families = ("ipv4", "ipv6") if family == "both" else (family,)
     if family not in ("ipv4", "ipv6", "both"):
         raise ValueError("Invalid address family.")
+    allowed = ("text", "qr", "yaml") if kind == "xray" else ("qr", "vpnuri", "yaml")
+    if display_name is not None:
+        if output not in allowed:
+            raise ValueError("A custom export label is not supported for this format.")
+        display_name = validate_display_name(display_name)
+    shown_name = display_name if display_name is not None else name
     conf = json.loads(XRAY.read_text()) if kind == "xray" else None
     for selected_family in families:
         if kind == "xray":
-            value = xray_link(conf, name, selected_family)
+            value = xray_link(conf, name, selected_family, display_name)
         else:
             value = awg_client_config(name, selected_family)
 
         if output == "vpnuri":
             if kind != "awg":
                 raise ValueError("vpn:// is supported only for AmneziaWG")
-            uri, _path = save_awg_vpn_uri(name, selected_family, value)
-            render_profile_section("AMNEZIAVPN LINK", name, selected_family, uri)
+            if display_name is not None and display_name != name:
+                # A temporary label must not overwrite the canonical saved vpn:// link.
+                from awg_vpn_uri import make_vpn_uri
+                description = shown_name + ("-IPv6" if selected_family == "ipv6" else "")
+                uri = make_vpn_uri(value, description)
+            else:
+                uri, _path = save_awg_vpn_uri(name, selected_family, value)
+            render_profile_section("AMNEZIAVPN LINK", shown_name, selected_family, uri)
 
         if output in ("yaml", "all"):
-            proxy_yaml = (xray_yaml(conf, name, selected_family) if kind == "xray"
-                          else awg_yaml(value, name, selected_family))
-            render_profile_section("YAML", name, selected_family, proxy_yaml)
+            proxy_yaml = (xray_yaml(conf, name, selected_family, display_name) if kind == "xray"
+                          else awg_yaml(value, name, selected_family, display_name))
+            render_profile_section("YAML", shown_name, selected_family, proxy_yaml)
 
         if output in ("details", "all"):
             with StringIO() as capture:
@@ -686,18 +716,20 @@ def get_profile(kind, name, output, family="ipv4"):
 
         if output in ("text", "both", "all"):
             title = "VLESS LINK" if kind == "xray" else "AWG CONFIG"
-            render_profile_section(title, name, selected_family, value)
+            render_profile_section(title, shown_name, selected_family, value)
 
         if output in ("qr", "both", "all"):
             qr_value = compact_awg_qr_payload(value) if kind == "awg" else value
-            if family == "ipv4":
-                save_client_qr_png(kind, name, qr_value)
-            else:
-                save_client_qr_png(kind, name, qr_value, selected_family, separate=True)
+            # Custom labels are view-only; do not overwrite saved PNG assets.
+            if display_name is None or display_name == name:
+                if family == "ipv4":
+                    save_client_qr_png(kind, name, qr_value)
+                else:
+                    save_client_qr_png(kind, name, qr_value, selected_family, separate=True)
             margin = "2" if kind == "awg" else "4"
             qr = command("qrencode", "-t", "ANSIUTF8", "-l", "L",
                          "-m", margin, qr_value, preserve_whitespace=True)
-            render_profile_section("QR CODE", name, selected_family, qr)
+            render_profile_section("QR CODE", shown_name, selected_family, qr)
 
 
 def main():
@@ -706,6 +738,7 @@ def main():
     parser.add_argument("action", choices=("add", "get"))
     parser.add_argument("name")
     parser.add_argument("--family", choices=("ipv4", "ipv6", "both"), default="ipv4")
+    parser.add_argument("--display-name", default=None, help="Temporary Unicode export label")
     parser.add_argument("--format", choices=("none", "details", "text", "qr", "both", "yaml", "all", "vpnuri"), default="both")
     args = parser.parse_args()
     if os.geteuid() != 0:
@@ -717,8 +750,10 @@ def main():
             add_xray(args.name)
         else:
             add_awg(args.name)
+    if args.display_name is not None and args.action != "get":
+        raise ValueError("--display-name is only supported when viewing a saved profile.")
     if args.format != "none":
-        get_profile(args.kind, args.name, args.format, args.family)
+        get_profile(args.kind, args.name, args.format, args.family, args.display_name)
 
 
 if __name__ == "__main__":

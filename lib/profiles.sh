@@ -244,8 +244,14 @@ profile_menu() {
       name="$CHOSEN_PROFILE"
       profile_family "$type" || continue
       profile_format "$type" get || continue
+      local -a display_name_args=()
+      if [[ "$type" == awg && ( "$FORMAT" == qr || "$FORMAT" == vpnuri || "$FORMAT" == yaml ) ]] ||
+         [[ "$type" == xray && ( "$FORMAT" == text || "$FORMAT" == qr || "$FORMAT" == yaml ) ]]; then
+        ask_default "Connection name for export" "$name"
+        display_name_args=(--display-name "$REPLY")
+      fi
       run_secret_step "Reading $type profile: $name" \
-        python3 /opt/vps-installer/lib/profile_manager.py "$type" get "$name" --format "$FORMAT" --family "$FAMILY" ||
+        python3 /opt/vps-installer/lib/profile_manager.py "$type" get "$name" --format "$FORMAT" --family "$FAMILY" "${display_name_args[@]}" ||
         warn "Could not display saved profile: $name"
       continue
     fi
