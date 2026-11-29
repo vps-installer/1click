@@ -235,7 +235,7 @@ class ProfileTests(unittest.TestCase):
                             profile_manager.get_profile("awg", "Moto", "qr")
             rendered = output.getvalue()
             self.assertIn(qr, rendered)
-            self.assertIn("Moto.png", rendered)
+            self.assertNotIn("Moto.png", rendered)
             self.assertNotIn("too large", rendered)
             self.assertIn("ANSIUTF8", command.call_args.args)
 

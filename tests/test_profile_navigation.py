@@ -39,7 +39,7 @@ printf 'ACTION_COUNT:%s\n' "$call_count"
             ["bash", "-c", shell], capture_output=True, text=True, timeout=5
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Profile viewing finished", result.stdout)
+        self.assertNotIn("Profile viewing finished", result.stdout)
         self.assertIn("ACTION_COUNT:2", result.stdout)
         self.assertEqual(result.stdout.count("Choose a saved profile:"), 1)
 

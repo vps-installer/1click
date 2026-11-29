@@ -2,6 +2,8 @@
 """Manage AmneziaWG and Xray profiles without regenerating existing credentials."""
 import argparse
 import copy
+from contextlib import redirect_stdout
+from io import StringIO
 import fcntl
 import ipaddress
 import json
@@ -365,10 +367,8 @@ def connection_details(kind, name, family="ipv4"):
              ", Jmax=" + interface.get("Jmax", "")),
             ("Private key", interface.get("PrivateKey", "")),
         ]
-    print(f"\n--- CONNECTION SETTINGS: {name} ---")
     for key, value in fields:
         print(f"{key}: {value}")
-    print("--- END SETTINGS ---\n")
 
 
 def xray_yaml(conf, name, family="ipv4"):
@@ -637,65 +637,66 @@ def save_awg_vpn_uri(name, family, config):
     return uri, path
 
 
+def render_profile_section(title, name, family, payload):
+    """Apply one consistent terminal layout to every profile output.
+
+    Keep terminal QR quiet-zone whitespace intact; only add framing outside it.
+    """
+    print()
+    print(f"--- {title} {family.upper()}: {name} ---")
+    print()
+    sys.stdout.write(payload)
+    if not payload.endswith("\n"):
+        print()
+    print()
+    print(f"--- END {title} ---")
+    print()
+
+
 def get_profile(kind, name, output, family="ipv4"):
-    """Render one or both transports while keeping one set of client keys."""
+    """Render saved client settings without modifying keys or server configuration."""
     families = ("ipv4", "ipv6") if family == "both" else (family,)
     if family not in ("ipv4", "ipv6", "both"):
         raise ValueError("Invalid address family.")
     conf = json.loads(XRAY.read_text()) if kind == "xray" else None
     for selected_family in families:
         if kind == "xray":
-            value = (xray_link(conf, name) if selected_family == "ipv4"
-                     else xray_link(conf, name, selected_family))
-            label = "VLESS connection link"
+            value = xray_link(conf, name, selected_family)
         else:
             value = awg_client_config(name, selected_family)
-            label = "AWG configuration"
-        if family != "ipv4":
-            print(f"\n========== {name} / {selected_family.upper()} ==========")
+
         if output == "vpnuri":
             if kind != "awg":
                 raise ValueError("vpn:// is supported only for AmneziaWG")
-            uri, path = save_awg_vpn_uri(name, selected_family, value)
-            print(f"AmneziaVPN connection link for {name}:")
-            print()
-            print(uri)
-            print()
-            print(f"Saved at: {path}")
-            print("Keep this link private: it contains the client key.")
+            uri, _path = save_awg_vpn_uri(name, selected_family, value)
+            render_profile_section("AMNEZIAVPN LINK", name, selected_family, uri)
+
         if output in ("yaml", "all"):
-            print(f"--- YAML PROXY: {name} ---")
             proxy_yaml = (xray_yaml(conf, name, selected_family) if kind == "xray"
                           else awg_yaml(value, name, selected_family))
-            print(proxy_yaml, end="")
-            print("--- END YAML ---\n")
+            render_profile_section("YAML", name, selected_family, proxy_yaml)
+
         if output in ("details", "all"):
-            connection_details(kind, name, selected_family)
+            with StringIO() as capture:
+                with redirect_stdout(capture):
+                    connection_details(kind, name, selected_family)
+                details = capture.getvalue()
+            render_profile_section("CONNECTION SETTINGS", name, selected_family, details)
+
         if output in ("text", "both", "all"):
-            print(f"{label} for {name}:")
-            print(value)
-            if kind == "awg" and selected_family == "ipv4":
-                print(f"Saved at: {AWG_FILES / (name + '.conf')}")
-            elif kind == "awg":
-                print("IPv6 endpoint variant generated in memory; saved .conf unchanged.")
+            title = "VLESS LINK" if kind == "xray" else "AWG CONFIG"
+            render_profile_section(title, name, selected_family, value)
+
         if output in ("qr", "both", "all"):
-            print(f"\n--- QR CODE: {name} ({selected_family}) ---")
             qr_value = compact_awg_qr_payload(value) if kind == "awg" else value
             if family == "ipv4":
-                path = save_client_qr_png(kind, name, qr_value)
+                save_client_qr_png(kind, name, qr_value)
             else:
-                path = save_client_qr_png(kind, name, qr_value, selected_family, separate=True)
+                save_client_qr_png(kind, name, qr_value, selected_family, separate=True)
             margin = "2" if kind == "awg" else "4"
             qr = command("qrencode", "-t", "ANSIUTF8", "-l", "L",
                          "-m", margin, qr_value, preserve_whitespace=True)
-            sys.stdout.write(qr)
-            if not qr.endswith("\n"):
-                print()
-            if kind == "awg":
-                print(f"QR payload: {len(qr_value.encode('utf-8'))} bytes "
-                      f"(saved config: {len(value.encode('utf-8'))} bytes).")
-            print(f"Scannable PNG saved: {path}")
-            print("--- END QR CODE ---\n")
+            render_profile_section("QR CODE", name, selected_family, qr)
 
 
 def main():

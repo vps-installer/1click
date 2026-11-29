@@ -78,7 +78,7 @@ class XrayYamlTests(unittest.TestCase):
                     with redirect_stdout(StringIO()) as output:
                         pm.get_profile("xray", "SampleClient", "yaml")
             text = output.getvalue()
-            self.assertIn("--- YAML PROXY: SampleClient ---", text)
+            self.assertIn("--- YAML IPV4: SampleClient ---", text)
             self.assertIn("  reality-opts:", text)
             self.assertNotIn("SERVER_PRIVATE_MUST_NOT_PRINT", text)
 

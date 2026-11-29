@@ -247,8 +247,6 @@ profile_menu() {
       run_secret_step "Reading $type profile: $name" \
         python3 /opt/vps-installer/lib/profile_manager.py "$type" get "$name" --format "$FORMAT" --family "$FAMILY" ||
         warn "Could not display saved profile: $name"
-      say ""
-      say "Profile viewing finished. No client keys were changed."
       continue
     fi
   fi
@@ -276,7 +274,5 @@ profile_menu() {
   run_secret_step "Preparing $type connection for $name" \
     python3 /opt/vps-installer/lib/profile_manager.py "$type" get "$name" --format "$FORMAT" --family "$FAMILY" ||
     warn "Could not display newly created profile: $name"
-  say ""
-  say "Profile operation finished."
   done
 }
