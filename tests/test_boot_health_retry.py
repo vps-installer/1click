@@ -33,7 +33,7 @@ class BootHealthRetryTests(unittest.TestCase):
                 'systemctl() {\n'
                 '  if [[ "$1" == is-active ]]; then\n'
                 '    calls=$((calls+1))\n'
-                '    (( calls > (ready_after - 1) * (awg_installed == "yes" ? 5 : 2) ))\n'
+                '    (( calls > (ready_after - 1) * 2 ))\n'
                 '  else return 1; fi\n'
                 '}\n'
                 + body + "\n"
