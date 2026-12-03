@@ -10,10 +10,17 @@ CONFIG=/etc/vps-installer/maintenance.env
 [[ $EUID -eq 0 ]] || { echo 'Root required' >&2; exit 1; }
 [[ -f "$CONFIG" ]] && source "$CONFIG"
 notify() { [[ -x "$NOTIFY" ]] && "$NOTIFY" "$1" "$2" "$3" || :; }
-# The weekly APT job installs AmneziaWG packages through the official PPA.
 # Runtime checks never modify DKMS, packages, client profiles or firewall rules.
+# A leftover awg0.conf or installed binary does not mean AWG is running here.
+# An enabled instance is still checked even if it has stopped unexpectedly.
+awg_is_installed() {
+  [[ -s /etc/amnezia/amneziawg/awg0.conf ]] || return 1
+  systemctl is-enabled --quiet awg-quick@awg0.service ||
+    systemctl is-active --quiet awg-quick@awg0.service ||
+    ip link show dev awg0 >/dev/null 2>&1
+}
 check_awg_health() {
-  [[ -s /etc/amnezia/amneziawg/awg0.conf ]] || return 0
+  awg_is_installed || return 0
   local failures=()
   modinfo -k "$(uname -r)" amneziawg >/dev/null 2>&1 || failures+=(dkms-current-kernel)
   for unit in awg-quick@awg0.service awg-geoblock.service awg-dns.service; do
@@ -38,7 +45,7 @@ check_awg_health() {
 # Determine the kernel selected by default, not just the highest /boot filename.
 # If we cannot determine the next kernel safely, refuse automated reboot.
 check_awg_reboot_ready() {
-  [[ -s /etc/amnezia/amneziawg/awg0.conf ]] || return 0
+  awg_is_installed || return 0
   local next_kernel
   next_kernel="$(find /boot -maxdepth 1 -name 'vmlinuz-*' -printf '%f\n' | sed 's/^vmlinuz-//' | sort -V | tail -n 1)"
   [[ -n "$next_kernel" ]] || { echo 'Cannot identify next kernel.' >&2; return 1; }
@@ -81,22 +88,32 @@ case "$mode" in
       exit 1
     fi
     echo "APT completed: $(date -Is)"
-    # Post-upgrade module and fail-closed checks. Failure must not trigger reboot.
-    if ! check_awg_health; then
-      notify apt failed "APT succeeded but AmneziaWG health check failed on $(hostname); automatic reboot blocked."
-      exit 1
+    echo 'APT_STATUS: SUCCESS'
+    # Report VPN health separately: a VPN issue must never mislabel successful APT.
+    # An unhealthy configured AWG still blocks an automatic reboot (fail closed).
+    awg_healthy=yes
+    if ! awg_is_installed; then
+      echo 'AWG_HEALTH: NOT INSTALLED'
+    elif ! check_awg_health; then
+      awg_healthy=no
+      echo 'AWG_HEALTH: FAILED'
+      notify awg failed "APT succeeded; AmneziaWG health check failed on $(hostname). Automatic reboot blocked."
+    else
+      echo 'AWG_HEALTH: OK'
     fi
-    echo 'AWG_HEALTH: OK'
     if [[ -f /run/reboot-required ]]; then
       notify apt reboot-required "APT upgrade completed. Reboot required on $(hostname)."
       if [[ ${MAINT_AUTO_REBOOT:-no} == yes ]]; then
-        if ! check_awg_reboot_ready; then
-          notify apt failed "Automatic reboot blocked: cannot verify AmneziaWG module for next kernel."
-          exit 1
+        if [[ "$awg_healthy" != yes ]]; then
+          echo 'REBOOT_STATUS: BLOCKED (AmneziaWG unhealthy)'
+        elif ! check_awg_reboot_ready; then
+          echo 'REBOOT_STATUS: BLOCKED (AmneziaWG module not ready for next kernel)'
+          notify awg failed "Automatic reboot blocked: cannot verify AmneziaWG module for next kernel."
+        else
+          install -d -m 700 /var/lib/vps-maintenance
+          date -Is > /var/lib/vps-maintenance/reboot-pending
+          systemctl reboot
         fi
-        install -d -m 700 /var/lib/vps-maintenance
-        date -Is > /var/lib/vps-maintenance/reboot-pending
-        systemctl reboot
       fi
     else
       notify apt updated "APT upgrade completed successfully on $(hostname)."

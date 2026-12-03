@@ -35,14 +35,20 @@ class VPNUpdateTests(unittest.TestCase):
 
     def test_no_reboot_without_awg_health_and_module(self):
         text = APT.read_text()
-        first = text.index('if ! check_awg_health; then')
+        first = text.index('elif ! check_awg_health; then')
         reboot = text.index('systemctl reboot')
-        self.assertLess(first,reboot)
-        self.assertIn('if ! check_awg_reboot_ready; then',text[first:reboot])
-        self.assertIn('modinfo -k "$next_kernel" amneziawg',text)
-        self.assertIn('awg-geoblock-check.sh',text)
-        self.assertIn('systemctl is-active --quiet "$unit"',text)
-        self.assertIn('notify apt failed',text)
+        self.assertLess(first, reboot)
+        self.assertIn('elif ! check_awg_reboot_ready; then', text[first:reboot])
+        self.assertIn('modinfo -k "$next_kernel" amneziawg', text)
+        self.assertIn('awg-geoblock-check.sh', text)
+        self.assertIn('systemctl is-active --quiet "$unit"', text)
+        self.assertIn("echo 'APT_STATUS: SUCCESS'", text)
+        self.assertIn("echo 'AWG_HEALTH: NOT INSTALLED'", text)
+        self.assertIn("echo 'AWG_HEALTH: FAILED'", text)
+        self.assertIn("echo 'REBOOT_STATUS: BLOCKED (AmneziaWG unhealthy)'", text)
+        # A failed AWG health check must not turn a successful APT run into failure.
+        self.assertNotIn('notify apt failed "APT succeeded', text)
+        self.assertNotIn('exit 1\n    fi\n    echo \'AWG_HEALTH: OK\'', text)
 
     def test_menu_integrates_without_duplicate_awg_updater(self):
         text = XRAY.read_text()

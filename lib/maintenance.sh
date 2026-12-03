@@ -312,7 +312,16 @@ maint_ubuntu_menu() {
            maint_timer_schedule vps-maintenance-apt.timer "$REPLY" || warn 'Schedule update failed.'
          fi ;;
       3) maint_ubuntu_reboot_menu ;;
-      4) maint_ubuntu_setup && systemctl start vps-maintenance-apt.service || warn 'APT update failed.' ;;
+      4) if ! maint_ubuntu_setup; then
+           warn 'APT setup failed. Update was not started.'
+         elif systemctl start vps-maintenance-apt.service; then
+           ok 'APT_STATUS: SUCCESS'
+           # The separate AWG result is emitted by the maintenance task.
+           journalctl -u vps-maintenance-apt.service -n 120 --no-pager -o cat 2>/dev/null |
+             grep '^AWG_HEALTH:' | tail -n 1 >&4 || :
+         else
+           warn 'APT task failed or systemctl connection was interrupted. Check the update log.'
+         fi ;;
       5) maint_log vps-maintenance-apt ;;
       0) return ;;
     esac
