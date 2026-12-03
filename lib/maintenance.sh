@@ -198,6 +198,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 ExecStart=$MAINT_TASK boot-check
+TimeoutStartSec=3min
 [Install]
 WantedBy=multi-user.target
 EOF

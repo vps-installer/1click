@@ -138,27 +138,43 @@ case "$mode" in
   boot-check)
     flag=/var/lib/vps-maintenance/reboot-pending
     [[ -f "$flag" ]] || exit 0
-    issue=()
-    for unit in ssh.service fail2ban.service; do
-      systemctl is-active --quiet "$unit" || issue+=("$unit")
-    done
-    if [[ -f /usr/local/etc/xray/config.json ]]; then
-      systemctl is-active --quiet xray.service || issue+=(xray.service)
-    fi
-    if [[ -f /etc/amnezia/amneziawg/awg0.conf ]]; then
-      for unit in awg-quick@awg0.service awg-geoblock.service awg-dns.service; do
+    # multi-user.target can start this unit in parallel with SSH and VPN.
+    # Retry boundedly; fail only if essential services remain unhealthy.
+    boot_check_attempts=40
+    boot_check_interval=3
+    for ((attempt=1; attempt<=boot_check_attempts; attempt++)); do
+      issue=()
+      for unit in ssh.service fail2ban.service; do
         systemctl is-active --quiet "$unit" || issue+=("$unit")
       done
-      check_awg_health || issue+=(awg-health)
-    fi
-    if (( ${#issue[@]} == 0 )); then
-      notify boot healthy "VPS reboot health check passed on $(hostname)."
-      rm -f "$flag"
-    else
-      notify boot failed "VPS post-reboot problems on $(hostname): ${issue[*]}"
-      echo "Post-boot failures: ${issue[*]}" >&2
-      exit 1
-    fi
+      if [[ -f /usr/local/etc/xray/config.json ]]; then
+        systemctl is-active --quiet xray.service || issue+=(xray.service)
+      fi
+      if awg_is_installed; then
+        for unit in awg-quick@awg0.service awg-geoblock.service awg-dns.service; do
+          systemctl is-active --quiet "$unit" || issue+=("$unit")
+        done
+        # Avoid noisy failures while services are still coming up.
+        if (( ${#issue[@]} == 0 )); then
+          check_awg_health >/dev/null 2>&1 || issue+=(awg-health)
+        fi
+      fi
+      if (( ${#issue[@]} == 0 )); then
+        echo "BOOT_HEALTH: OK (attempt $attempt/$boot_check_attempts)"
+        notify boot healthy "VPS reboot health check passed on $(hostname)."
+        rm -f "$flag"
+        break
+      fi
+      if (( attempt < boot_check_attempts )); then
+        sleep "$boot_check_interval"
+      else
+        if awg_is_installed; then check_awg_health >&2 || :; fi
+        printf 'BOOT_HEALTH: FAILED after %s attempts\n' "$boot_check_attempts" >&2
+        echo "Post-boot failures: ${issue[*]}" >&2
+        notify boot failed "VPS post-reboot problems on $(hostname): ${issue[*]}"
+        exit 1
+      fi
+    done
     ;;
   *) echo 'Usage: maintenance_task.sh {apt|awg|boot-check}' >&2; exit 2 ;;
 esac
