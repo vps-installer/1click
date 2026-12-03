@@ -157,6 +157,7 @@ ask() {
 
 # Keep standard result prefixes, with semantic Cobalt Night colors.
 ok() { printf '%s %s\n' "$(ui_color "$UI_GREEN" '[OK]')" "$*" >&4; }
+info() { printf '%s %s\n' "$(ui_color "$UI_LIGHT" '[INFO]')" "$*" >&4; }
 warn() {
   local color="$UI_AMBER"
   case "${*,,}" in *critical*|*failed*|*error*) color="$UI_RED" ;; esac

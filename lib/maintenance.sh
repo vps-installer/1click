@@ -316,10 +316,17 @@ maint_ubuntu_menu() {
       4) if ! maint_ubuntu_setup; then
            warn 'APT setup failed. Update was not started.'
          elif systemctl start vps-maintenance-apt.service; then
-           ok 'APT_STATUS: SUCCESS'
-           # The separate AWG result is emitted by the maintenance task.
-           journalctl -u vps-maintenance-apt.service -n 120 --no-pager -o cat 2>/dev/null |
-             grep '^AWG_HEALTH:' | tail -n 1 >&4 || :
+           ok 'APT update'
+           # Keep machine-readable status lines in the journal, not the menu.
+           local awg_health
+           awg_health="$(journalctl -u vps-maintenance-apt.service -n 120 --no-pager -o cat 2>/dev/null |
+             grep '^AWG_HEALTH:' | tail -n 1)" || :
+           case "$awg_health" in
+             'AWG_HEALTH: NOT INSTALLED') info 'AmneziaWG: Not installed' ;;
+             'AWG_HEALTH: OK') ok 'AmneziaWG: Healthy' ;;
+             'AWG_HEALTH: FAILED') warn 'AmneziaWG: Health check failed' ;;
+             *) warn 'AmneziaWG: Health status unavailable. Check the update log.' ;;
+           esac
          else
            warn 'APT task failed or systemctl connection was interrupted. Check the update log.'
          fi ;;

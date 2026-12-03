@@ -63,8 +63,12 @@ class OptionalAWGHealthTests(unittest.TestCase):
 
     def test_menu_differentiates_setup_and_apt(self):
         self.assertIn("warn 'APT setup failed. Update was not started.'", MENU)
-        self.assertIn("ok 'APT_STATUS: SUCCESS'", MENU)
+        self.assertIn("ok 'APT update'", MENU)
         self.assertIn("grep '^AWG_HEALTH:'", MENU)
+        self.assertIn("info 'AmneziaWG: Not installed'", MENU)
+        self.assertIn("ok 'AmneziaWG: Healthy'", MENU)
+        self.assertIn("warn 'AmneziaWG: Health check failed'", MENU)
+        self.assertIn("Health status unavailable", MENU)
 
 
 if __name__ == "__main__":
