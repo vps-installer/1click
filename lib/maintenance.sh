@@ -13,6 +13,7 @@ maint_load() {
   MAINT_SENDER='' MAINT_RECIPIENT='' MAINT_NOTIFY=no MAINT_AUTO_REBOOT=no MAINT_SOURCE=''
   if [[ -f "$MAINT_CONFIG" ]]; then
     # The installer alone writes this root-owned 0600 file.
+    # shellcheck source=/dev/null
     source "$MAINT_CONFIG"
   fi
   # External sender is never trusted blindly when its msmtprc has changed.
@@ -64,7 +65,8 @@ maint_ask_schedule() {
   systemd-analyze calendar "$REPLY" >/dev/null 2>&1 || { warn 'Systemd calendar expression rejected.'; return 1; }
 }
 maint_timer_schedule() {
-  local unit="$1" schedule="$2" dir="$MAINT_UNITS/$unit.d" tmp
+  local unit="$1" schedule="$2" dir tmp
+  dir="$MAINT_UNITS/$unit.d"
   mkdir -p "$dir" || return 1
   tmp="$(mktemp "$dir/.schedule.XXXXXX")" || return 1
   printf '[Timer]\nOnCalendar=\nOnCalendar=%s\n' "$schedule" > "$tmp"
@@ -247,7 +249,9 @@ maint_xray_menu() {
          if maint_ask_schedule 'Xray' 'Mon,Wed,Fri *-*-* 00:01:00'; then
            maint_timer_schedule vps-maintenance-xray.timer "$REPLY" || warn 'Schedule update failed.'
          fi ;;
-      3) maint_xray_setup && systemctl start vps-maintenance-xray.service || warn 'Xray GeoData update failed.' ;;
+      3) if ! maint_xray_setup || ! systemctl start vps-maintenance-xray.service; then
+           warn 'Xray GeoData update failed.'
+         fi ;;
       4) maint_log vps-maintenance-xray ;;
       0) return ;;
     esac
@@ -271,7 +275,9 @@ maint_awg_menu() {
          if maint_ask_schedule 'AmneziaWG' '*-*-* 04:20:00'; then
            maint_timer_schedule awg-geoblock-update.timer "$REPLY" || warn 'Schedule update failed.'
          fi ;;
-      3) maint_awg_setup && systemctl start awg-geoblock-update.service || warn 'AWG GeoBlock update failed.' ;;
+      3) if ! maint_awg_setup || ! systemctl start awg-geoblock-update.service; then
+           warn 'AWG GeoBlock update failed.'
+         fi ;;
       4) maint_log awg-geoblock-update ;;
       0) return ;;
     esac
@@ -380,13 +386,16 @@ maint_smtp_use_existing() {
   fi
 }
 maint_smtp_configure() {
-  local host port encryption sender recipient password original tmp save
+  local host port encryption sender recipient password tmp
   ui_header "SMTP CONFIGURATION"
   maint_load
   ask 'SMTP server hostname:'; host="$REPLY"
   [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { warn 'Invalid SMTP hostname.'; return 1; }
   ask_default 'SMTP port' 587; port="$REPLY"
-  [[ "$port" =~ ^[0-9]{1,5}$ ]] && (( 10#$port >= 1 && 10#$port <= 65535 )) || { warn 'Invalid port.'; return 1; }
+  if [[ ! "$port" =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
+    warn 'Invalid port.'
+    return 1
+  fi
   say '1) STARTTLS (recommended, port 587)'; say '2) Implicit TLS (port 465)'; say '0) Exit'
   ask_choice 'Choose encryption:' '1:STARTTLS' '2:TLS' '0:Exit' || return 1
   case "$REPLY" in 1) encryption=on;; 2) encryption=off;; 0) return 1;; esac
@@ -545,7 +554,11 @@ maint_status_menu() {
     maint_timer_status vps-maintenance-apt
     say "SMTP notifications: $MAINT_NOTIFY"
     say "Automatic reboot: $MAINT_AUTO_REBOOT"
-    [[ -f /run/reboot-required ]] && say 'Reboot required: Yes' || say 'Reboot required: No'
+    if [[ -f /run/reboot-required ]]; then
+      say 'Reboot required: Yes'
+    else
+      say 'Reboot required: No'
+    fi
     say '1) Refresh status'; say '2) View Xray update log'
     say '3) View AmneziaWG GeoBlock log'; say '4) View Ubuntu update log'
     say '5) Check maintenance services'; say '0) Exit'
