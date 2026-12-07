@@ -163,8 +163,60 @@ source "$ROOT/lib/vpn_updates.sh"
 source "$ROOT/lib/profiles.sh"
 source "$ROOT/lib/maintenance.sh"
 require_root
+# Diagnose a busy advisory lock without deleting the lock file.
+installer_lock_diagnostics() {
+  local lock_file="$1" pid command_line found=0
+  local -a holders=()
+  warn 'Another installer instance is already running.'
+  say "Lock file: $lock_file"
+  # flock locks can survive their original Bash process if a child inherited FD 9.
+  # lslocks may report PID -1 in that case; fuser lists open-file holders.
+  while IFS= read -r pid; do
+    [[ "$pid" =~ ^[0-9]+$ && "$pid" != "$" ]] || continue
+    holders+=("$pid")
+  done < <(
+    {
+      if command -v lslocks >/dev/null 2>&1; then
+        lslocks -rn -o PID,PATH 2>/dev/null |
+          awk -v file="$lock_file" '$2 == file && $1 ~ /^[0-9]+$/ { print $1 }'
+      fi
+      if command -v fuser >/dev/null 2>&1; then
+        fuser "$lock_file" 2>/dev/null | tr ' ' '\n'
+      fi
+    } | sort -un
+  )
+  if (( ${#holders[@]} == 0 )); then
+    warn 'Cannot identify the lock holder. Do not remove the lock file.'
+    say "Inspect: sudo lslocks -o PID,COMMAND,PATH"
+    say "Inspect: sudo fuser -v $lock_file"
+    return 0
+  fi
+  for pid in "${holders[@]}"; do
+    [[ -r "/proc/$pid/cmdline" ]] || continue
+    command_line="$(tr '\0' ' ' < "/proc/$pid/cmdline")"
+    [[ -n "$command_line" ]] || continue
+    found=1
+    say "Lock holder PID $pid: $command_line"
+    if [[ "$command_line" == *'/opt/vps-installer/install.sh'* ||
+          "$command_line" == *'/usr/local/sbin/vps-installer'* ]]; then
+      say "If this installer is stuck and no update is active, inspect it:"
+      say "  ps -fp $pid"
+      say "Then terminate gracefully: sudo kill -TERM $pid"
+    else
+      warn "PID $pid is not clearly the installer. It may be a child still doing work."
+      say "Inspect before terminating: ps -fp $pid"
+    fi
+  done
+  if (( ! found )); then
+    warn 'Lock holder exited while checking; retry the installer.'
+  fi
+}
 exec 9>"$RUN_DIR/installer.lock"
-flock -n 9 || die "Another installer instance is already running."
+if ! flock -n 9; then
+  exec 9>&-
+  installer_lock_diagnostics "$RUN_DIR/installer.lock"
+  die "Installer lock is held; check the process shown above."
+fi
 while :; do
   say ""
   say "========================================"

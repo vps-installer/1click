@@ -11,6 +11,8 @@ jobs:
         run: bash -n install.sh lib/*.sh
       - name: Check fzf Bash bindings on minimal Ubuntu
         run: bash tests/test_fzf_bindings.sh
+      - name: Test installer lock diagnostics
+        run: bash tests/test_installer_lock.sh
       - name: Check Python syntax
         run: python3 -m py_compile lib/*.py
       - name: Run profile parser unit tests
