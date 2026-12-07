@@ -30,6 +30,17 @@ set_prompt() {
   printf '%s\n' '# END VPS INSTALLER PROMPT' >> "$rc"
   chown "$owner:$owner" "$rc"
 }
+ensure_fzf_bindings() {
+  local bindings="${1:-/usr/share/doc/fzf/examples/key-bindings.bash}"
+  local config_dir="${2:-/etc/dpkg/dpkg.cfg.d}"
+  [[ -r "$bindings" ]] && return 0
+  if grep -RqsE '^[[:space:]]*path-exclude[[:space:]]*=[[:space:]]*/usr/share/doc/\*' "$config_dir"; then
+    # Applied after the standard "excludes" file on minimal Ubuntu images.
+    printf '%s\n' 'path-include=/usr/share/doc/fzf/examples/key-bindings.bash' > "$config_dir/zz-vps-installer-fzf" || die 'Cannot configure dpkg exception for fzf.'
+  fi
+  run_step 'Restore fzf Bash key bindings' apt_retry apt-get -o DPkg::Lock::Timeout=10 install --reinstall -y fzf || die 'Cannot reinstall fzf.'
+  [[ -r "$bindings" ]] || die 'fzf Bash key bindings are missing after reinstall.'
+}
 configure_fzf_bash() {
   local owner="$1" home rc tmp
   home="$(getent passwd "$owner" | cut -d: -f6)"
@@ -292,6 +303,7 @@ vps_defence_customization() {
   phase "Configuring administrator and SSH access"
   create_admin "$username"
   configure_keys "$username"
+  ensure_fzf_bindings
   configure_fzf_bash root; configure_fzf_bash "$username"
   ok "fzf Bash key bindings configured for root and $username (active after next login)."
   if yesno "Would you like a colorized Bash prompt?"; then
